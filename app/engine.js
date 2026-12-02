@@ -1,7 +1,7 @@
 // Study engine: pure logic, no audio, no screen, no clock of its own (every function is given `now`).
-// deck = { cards: { [sentenceNumber]: card }, last: { n, prev } | null, today?: { day, intro: [numbers], extra } }.
-// A sentence with no card is new. `today` is the study day's own record: which new sentences were introduced, and how many
-// extra ones "learn more" added. It is saved with each grade, resets at the 4 a.m. rollover, and is not part of a backup.
+// deck = { cards: { [sentenceNumber]: card }, last: { n, prev, weak? } | null, today?: { day, intro: [numbers], extra, weak? } }.
+// A sentence with no card is new. `today` is the study day's own record: which new sentences were introduced, how many
+// extra ones "learn more" added, and `weak` = { [sentenceNumber]: 1 | 2 }, the cards graded Again (1) or Hard (2) today. It is saved with each grade, resets at the 4 a.m. rollover, and is not part of a backup.
 // Cards are plain JSON (dates as ISO strings), so a deck can be stored and loaded as it is.
 const LEARN_AHEAD_MS = 20 * 60000;     // when nothing else is left, show a learning card up to 20 min early (as Anki does)
 const GRADES = [1, 2, 3, 4];           // Again, Hard, Good, Easy
@@ -42,6 +42,9 @@ export function createEngine(FSRS, { retention = 0.9 } = {}) {
     return t && t.day === k && Array.isArray(t.intro) && Number.isInteger(t.extra) && t.extra >= 0 ? t : { day: k, intro: [], extra: 0 };
   };
 
+  // The weak log of a today record: only entries that are 1 or 2; anything else is ignored.
+  const weakOf = t => Object.fromEntries(Object.entries(t && t.weak && typeof t.weak === 'object' && !Array.isArray(t.weak) ? t.weak : {}).filter(([, v]) => v === 1 || v === 2));
+
   // New sentences. Strictly course order, starting at cfg.startAt, or at the lowest studied sentence if none was set.
   // Returns { start, pos, onPhone, upcoming, more, intro }: start = where the course begins for this learner, pos = next new sentence (null when all 3000 have cards), onPhone = whether
   // it is on the phone (new cards stop at a sentence that is missing, they never jump over it), upcoming = the ones still
@@ -69,8 +72,10 @@ export function createEngine(FSRS, { retention = 0.9 } = {}) {
   function review(deck, n, rating, now) {
     if (!Number.isInteger(n) || !GRADES.includes(rating)) throw new Error('Bad card number or grade.');
     const prev = deck.cards[n] ?? null, t = todayOf(deck, now);
-    return { cards: { ...deck.cards, [n]: fromCard(run(prev, now)[rating].card) }, last: { n, prev },
-      today: prev ? t : { ...t, intro: [...t.intro, n] } };      // a new sentence's first grade uses one of today's places
+    const weak = weakOf(t), was = weak[n] ?? null;
+    if (rating <= 2) weak[n] = Math.min(rating, was ?? 2);      // Again outranks Hard; a later Good does not take either back
+    return { cards: { ...deck.cards, [n]: fromCard(run(prev, now)[rating].card) }, last: { n, prev, weak: was },
+      today: { ...t, ...(prev ? {} : { intro: [...t.intro, n] }), weak } };      // a new sentence's first grade uses one of today's places
   }
 
   // Reverses the most recent grade only.
@@ -78,8 +83,9 @@ export function createEngine(FSRS, { retention = 0.9 } = {}) {
     if (!deck.last) return deck;
     const cards = { ...deck.cards }, { n, prev } = deck.last;
     if (prev) cards[n] = prev; else delete cards[n];
-    const t = deck.today;
-    return { cards, last: null, ...(t && { today: prev ? t : { ...t, intro: (t.intro || []).filter(x => x !== n) } }) };
+    const t = deck.today, weak = weakOf(t);
+    if ('weak' in deck.last) { if (deck.last.weak) weak[n] = deck.last.weak; else delete weak[n]; }   // grades saved before ticket 07 have no note
+    return { cards, last: null, ...(t && { today: { ...t, ...(prev ? {} : { intro: (t.intro || []).filter(x => x !== n) }), weak } }) };
   }
 
   // The next card to show: { n, kind }, or { wait: Date } if only later learning cards remain, or null.
@@ -125,5 +131,11 @@ export function createEngine(FSRS, { retention = 0.9 } = {}) {
       missing: ready.filter(([n]) => !have.has(n)).map(x => x[0]) };
   }
 
-  return { preview, review, undo, next, counts, readAlong, plan, learnMore, queue };
+  // Weak spots: sentences graded Again or Hard today that have a card and are on the phone, Again first, then course order. Read-only.
+  function weak(deck, pack, now) {
+    const w = weakOf(todayOf(deck, now)), have = new Set(pack);
+    return Object.keys(w).map(Number).filter(n => deck.cards[n] && have.has(n)).sort((a, b) => w[a] - w[b] || a - b);
+  }
+
+  return { preview, review, undo, next, counts, readAlong, plan, learnMore, queue, weak };
 }

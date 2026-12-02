@@ -3,6 +3,7 @@
 export const RATE = 24000;                   // the clips' own sample rate; the session file uses it too
 export const RETURNS = [5, 15];              // a new sentence comes back this many sentences after its first play, then again
 export const MINUTES = [5, 10, 15, 20, 30];
+export const WEAK_MINUTES = 5;                // a weak-spots session is at most this long (ticket 07)
 export const SCALES = [0.75, 1, 1.5, 2];     // pause length: shorter, normal, longer, much longer
 const DEFAULT_PREFS = { minutes: 15, scale: 1 };
 
@@ -72,4 +73,4 @@ export function render(plays, clip, k = 1, rate = RATE) {
 }
 
 // vi-session-2026-11-10-15min.wav: the date of the clock the plan used, and the real length in whole minutes.
-export const sessionName = (d, seconds) => 'vi-session-' + d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + '-' + Math.max(1, Math.round(seconds / 60)) + 'min.wav';
+export const sessionName = (d, seconds, label = 'session') => 'vi-' + label + '-' + d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + '-' + Math.max(1, Math.round(seconds / 60)) + 'min.wav';
