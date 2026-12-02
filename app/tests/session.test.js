@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { E } from './helpers.js';
 import { emptyDeck } from '../engine.js';
-import { sessionName, mix, pauses, playSeconds, cost, planSession, render, toInt16, nextDay, cleanPrefs, RATE, RETURNS } from '../session.js';
+import { sessionName, mix, pauses, playSeconds, cost, planSession, render, toInt16, nextDay, cleanPrefs, RATE, RETURNS, WEAK_MINUTES } from '../session.js';
 
 const { State } = globalThis.FSRS;
 const hand = (state, due) => ({ state, due: due.toISOString() });
@@ -191,4 +191,17 @@ test('saved choices: only the allowed lengths and pause settings are accepted, o
 test('file name: date of the plan\'s clock and the real length in minutes', () => {
   assert.equal(sessionName(new Date(2026, 10, 10, 4, 1), 899.4), 'vi-session-2026-11-10-15min.wav');
   assert.equal(sessionName(new Date(2026, 0, 5), 10), 'vi-session-2026-01-05-1min.wav');
+  assert.equal(sessionName(new Date(2026, 11, 2), 250, 'weak'), 'vi-weak-2026-12-02-4min.wav');     // weak-spots files are told apart in Files
+});
+
+// ---------------------------------------------------------------- weak spots (ticket 07)
+
+test('weak-spots session: each weak sentence plays once, no returns, never over WEAK_MINUTES, in the order given', () => {
+  const items = Array.from({ length: 30 }, (_, i) => ({ n: 100 + i, kind: 'review', en: 3, vi: 3 }));   // 19.1 s each at normal pauses
+  const p = planSession(items, WEAK_MINUTES);
+  assert.equal(WEAK_MINUTES, 5);
+  assert.ok(p.seconds <= 300 && p.seconds > 300 - 20);
+  assert.deepEqual(p.plays.map(x => x.n), items.slice(0, p.plays.length).map(x => x.n));
+  assert.ok(p.plays.every(x => x.ret === 0 && x.kind === 'review'));
+  assert.equal(new Set(p.plays.map(x => x.n)).size, p.plays.length);
 });

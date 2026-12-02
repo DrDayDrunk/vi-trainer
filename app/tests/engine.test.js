@@ -334,3 +334,67 @@ test('read-along set: choosing it leaves the deck exactly as it was', () => {
   E.readAlong(deck, [1, 2, 3, 4], at(9));
   assert.equal(JSON.stringify(deck), before);
 });
+
+// ---- weak spots (ticket 07): cards graded Again or Hard at any point today, kept in today's record
+
+const WK = at(9);
+const grade = (d, ...gs) => gs.reduce((x, [n, g, m = 0]) => E.review(x, n, g, at(9, m)), d);
+
+test('weak: a card graded Again or Hard today is weak; Good and Easy are not; Again cards come first, then course order', () => {
+  const d = grade(emptyDeck(), [8, HARD], [3, GOOD], [5, AGAIN], [2, HARD], [4, EASY], [9, AGAIN]);
+  assert.deepEqual(E.weak(d, PACK, at(10)), [5, 9, 2, 8]);
+});
+
+test('weak: nothing graded Again or Hard means an empty list', () => {
+  assert.deepEqual(E.weak(emptyDeck(), PACK, at(10)), []);
+  assert.deepEqual(E.weak(grade(emptyDeck(), [1, GOOD], [2, EASY]), PACK, at(10)), []);
+});
+
+test('weak: any Again or Hard today counts, even if the card was then graded Good; Again outranks Hard', () => {
+  let d = grade(emptyDeck(), [1, AGAIN, 0], [1, GOOD, 1], [1, GOOD, 11], [2, HARD, 0], [2, GOOD, 1], [3, HARD, 0], [3, AGAIN, 1], [4, AGAIN, 0], [4, HARD, 1]);
+  assert.deepEqual(E.weak(d, PACK, at(12)), [1, 3, 4, 2]);
+});
+
+test('weak: undo takes back the entry it made, and puts back an earlier one', () => {
+  const hard = grade(emptyDeck(), [1, HARD]), again = E.review(hard, 1, AGAIN, at(9, 1));
+  assert.deepEqual(E.weak(again, PACK, at(10)), [1]);
+  assert.deepEqual(E.weak(E.undo(hard), PACK, at(10)), []);              // undo of the only grade
+  assert.equal(E.undo(again).today.weak[1], HARD);                      // Again undone: Hard is still there
+  assert.deepEqual(E.weak(E.undo(E.review(again, 1, GOOD, at(9, 2))), PACK, at(10)), [1]);   // undoing a Good leaves it weak
+});
+
+test('weak: the list starts again at the 4 a.m. rollover', () => {
+  const d = grade(emptyDeck(), [1, AGAIN], [2, HARD]);
+  assert.deepEqual(E.weak(d, PACK, new Date(2026, 9, 31, 3, 59)), [1, 2]);
+  assert.deepEqual(E.weak(d, PACK, new Date(2026, 9, 31, 4, 0)), []);
+  assert.deepEqual(E.weak(E.review(d, 3, AGAIN, new Date(2026, 9, 31, 8)), PACK, new Date(2026, 9, 31, 9)), [3]);
+});
+
+test('weak: sentences that are not on the phone, or have no card, are left out', () => {
+  const d = grade(emptyDeck(), [1, AGAIN], [150, HARD], [2, HARD]);
+  assert.deepEqual(E.weak(d, PACK, at(10)), [1, 2]);                     // 150 is not in PACK
+  const odd = { ...d, today: { ...d.today, weak: { ...d.today.weak, 7: AGAIN } } };   // 7 has no card
+  assert.deepEqual(E.weak(odd, PACK, at(10)), [1, 2]);
+});
+
+test('weak: choosing the list changes nothing, and the log does not touch the schedule', () => {
+  const d = grade(emptyDeck(), [1, AGAIN], [2, HARD], [3, GOOD]), before = JSON.stringify(d);
+  E.weak(d, PACK, at(10));
+  assert.equal(JSON.stringify(d), before);
+  const plain = E.review(grade(emptyDeck(), [1, GOOD]), 2, HARD, at(9, 5)), logged = E.review(grade(emptyDeck(), [1, AGAIN]), 2, HARD, at(9, 5));
+  assert.deepEqual(logged.cards[2], plain.cards[2]);                    // same card whatever the log holds
+});
+
+test('weak: an unreadable log is ignored, never a crash, and the next weak grade replaces it', () => {
+  const d = grade(emptyDeck(), [1, GOOD]);
+  for (const bad of ['xyz', [1, 2], { 1: 'again', 2: 9, 3: null }, 42]) {
+    const x = { ...d, today: { ...d.today, weak: bad } };
+    assert.deepEqual(E.weak(x, PACK, at(10)), []);
+    assert.deepEqual(E.weak(E.review(x, 2, AGAIN, at(9, 5)), PACK, at(10)), [2]);
+  }
+});
+
+test('weak: undo of a grade saved before this version (no weak note in `last`) still works', () => {
+  const d = E.review(emptyDeck(), 1, GOOD, at(9)), old = { ...d, last: { n: 1, prev: null } };
+  assert.deepEqual(E.undo(old).cards, {});
+});
